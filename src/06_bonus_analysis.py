@@ -213,6 +213,7 @@ def main():
         ax2.text(i, y_txt, f"{r['diff']:+.2f}", ha="center", va=va, fontsize=8.8, fontweight="bold")
     ax2.set_xticks(xs)
     ax2.set_xticklabels(strat_df["pre_bucket"])
+    ax2.set_ylim(float(strat_df["ci95_low"].min()) - 0.25, float(strat_df["ci95_high"].max()) + 0.22)
     ax2.set_xlabel("Pre-launch (W1–W8) day order bucket")
     ax2.set_ylabel("Post-launch day orders diff: Night − Non-night (95% CI)")
     ax2.set_title("After Controlling for Pre-launch Activity\n(Matched Order-Tier Comparison)", fontsize=10.8, fontweight="bold")
