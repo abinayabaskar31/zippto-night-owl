@@ -1,0 +1,21 @@
+# Python cache & env
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+.streamlit/secrets.toml
+
+# Large reproducible artifacts (exceed or bloat GitHub 100 MB limit)
+# Re-generate locally anytime with: python src/02_clean_data.py && python src/03_answer_12_questions.py
+outputs/zippto.db
+outputs/delivered_orders_clean.csv
+outputs/orders_all_clean.csv
+orders.csv
+
+# Note: dashboard/data/delivered_orders.csv.gz (5.8 MB) IS tracked so Streamlit Cloud deploys out of the box!
+
+# OS junk
+.DS_Store
+Thumbs.db
