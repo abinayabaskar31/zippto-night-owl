@@ -1,7 +1,9 @@
 # 🦉 Zippto Night Owl — Late-Night Unit Economics & A/B Experiment Analysis
 
 **Submission for Data Analyst (Gen AI) Build Challenge**  
-Author: **ABINAYA B** (`https://github.com/abinayabaskar31`)
+Author: **ABINAYA B** (`https://github.com/abinayabaskar31`)  
+**Live Dashboard:** https://zippto-night-owl-zbb9jfhr6yb8ztwed3cxxg.streamlit.app  
+**PDF Report:** [`report/Zippto_Night_Owl_Report.pdf`](report/Zippto_Night_Owl_Report.pdf)
 
 ---
 

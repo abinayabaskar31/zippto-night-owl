@@ -761,9 +761,10 @@ def build_pdf():
     story.append(clean_table(["File / Folder", "What's Inside"], idx_rows, [72 * mm, CONTENT_W - 72 * mm], font_size=7.2, pad=3.8))
     story.append(Spacer(1, 4 * mm))
     story.append(Paragraph(
-        "<b>Live Repository:</b> https://github.com/abinayabaskar31/zippto-night-owl &nbsp;·&nbsp; "
+        "<b>GitHub:</b> github.com/abinayabaskar31/zippto-night-owl &nbsp;·&nbsp; "
+        "<b>Live Dashboard:</b> zippto-night-owl-zbb9jfhr6yb8ztwed3cxxg.streamlit.app &nbsp;·&nbsp; "
         "<b>Author:</b> ABINAYA B",
-        ParagraphStyle("end", parent=S_SMALL, alignment=TA_CENTER, textColor=NAVY, fontSize=8)
+        ParagraphStyle("end", parent=S_SMALL, alignment=TA_CENTER, textColor=NAVY, fontSize=7.2)
     ))
 
     doc.build(story, onFirstPage=footer, onLaterPages=footer)
