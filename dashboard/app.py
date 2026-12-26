@@ -425,43 +425,52 @@ def inject_theme_css(active_page: str) -> None:
       .kpi-grid {{
         display: grid;
         grid-template-columns: repeat(6, minmax(0, 1fr));
-        gap: 0.78rem;
+        gap: 0.65rem;
         margin: 0.65rem 0 0.75rem 0;
       }}
-      @media (max-width: 1180px) {{
+      @media (max-width: 1220px) {{
         .kpi-grid {{ grid-template-columns: repeat(3, minmax(0, 1fr)); }}
       }}
-      @media (max-width: 640px) {{
+      @media (max-width: 680px) {{
         .kpi-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
       }}
       .kpi-card {{
         position: relative;
         overflow: hidden;
-        background: rgba(255, 255, 255, 0.90);
+        background: rgba(255, 255, 255, 0.92);
         backdrop-filter: blur(12px);
         border: 1px solid rgba(226, 232, 240, 0.92);
-        border-radius: 16px;
-        padding: 14px 15px 13px 15px;
+        border-radius: 15px;
+        padding: 12px 13px 11px 13px;
         box-shadow: 0 4px 18px rgba(15, 23, 42, 0.045);
         display: flex;
-        align-items: flex-start;
-        gap: 11px;
-        min-height: 98px;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 5px;
+        min-height: 102px;
+        min-width: 0;
         transition: transform 0.16s ease, box-shadow 0.16s ease;
       }}
       .kpi-card:hover {{
         transform: translateY(-1px);
         box-shadow: 0 8px 24px rgba(15, 23, 42, 0.075);
       }}
+      .kpi-top {{
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        position: relative;
+        z-index: 2;
+        min-width: 0;
+      }}
       .kpi-icon-box {{
-        width: 34px;
-        height: 34px;
-        border-radius: 10px;
+        width: 26px;
+        height: 26px;
+        border-radius: 8px;
         display: flex;
         align-items: center;
         justify-content: center;
         flex-shrink: 0;
-        margin-top: 2px;
       }}
       .kpi-body {{
         position: relative;
@@ -469,36 +478,39 @@ def inject_theme_css(active_page: str) -> None:
         min-width: 0;
       }}
       .kpi-label {{
-        font-size: 0.68rem;
+        font-size: 0.64rem;
         font-weight: 700;
-        letter-spacing: 0.05em;
+        letter-spacing: 0.03em;
         text-transform: uppercase;
         color: #64748b;
-        white-space: nowrap;
+        line-height: 1.18;
+        white-space: normal;
+        word-break: keep-all;
       }}
       .kpi-value {{
-        font-size: 1.42rem;
+        font-size: clamp(1.12rem, 1.38vw, 1.42rem);
         font-weight: 800;
         letter-spacing: -0.02em;
         color: #0f172a;
-        line-height: 1.24;
-        margin: 2px 0 2px 0;
+        line-height: 1.2;
+        margin: 1px 0 2px 0;
         white-space: nowrap;
       }}
       .kpi-value.pos {{ color: #059669; }}
       .kpi-value.neg {{ color: #e11d48; }}
       .kpi-sub {{
-        font-size: 0.72rem;
+        font-size: 0.70rem;
         color: #64748b;
         font-weight: 500;
-        white-space: nowrap;
+        line-height: 1.2;
+        white-space: normal;
       }}
       .kpi-wave {{
         position: absolute;
         right: 0;
         bottom: 0;
-        width: 72%;
-        height: 36px;
+        width: 68%;
+        height: 30px;
         pointer-events: none;
         z-index: 1;
       }}
@@ -950,9 +962,11 @@ def render_kpi_cards(items: list[tuple[str, str, str, str, str, str, str]]) -> N
         wave_col = "#059669" if tone == "pos" else ("#e11d48" if tone == "neg" else icon_color)
         parts.append(
             f'<div class="kpi-card">'
-            f'<div class="kpi-icon-box" style="background:{icon_bg};">{lucide_svg(icon_name, icon_color, 17)}</div>'
-            f'<div class="kpi-body">'
+            f'<div class="kpi-top">'
+            f'<div class="kpi-icon-box" style="background:{icon_bg};">{lucide_svg(icon_name, icon_color, 14)}</div>'
             f'<div class="kpi-label">{html.escape(label)}</div>'
+            f'</div>'
+            f'<div class="kpi-body">'
             f'<div class="{val_cls}">{html.escape(value)}</div>'
             f'<div class="kpi-sub">{html.escape(sub)}</div>'
             f'</div>'
