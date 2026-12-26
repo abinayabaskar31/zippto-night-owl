@@ -63,6 +63,22 @@ GROUP_LABELS = {"free_delivery": "Free Delivery", "control": "Paid Fee"}
 LABEL_TO_GROUP = {v: k for k, v in GROUP_LABELS.items()}
 NAV_PAGES = ["Overview", "Trends", "Free Delivery Test", "Forecast & Insights", "Ask Data"]
 
+# Hide Plotly floating toolbar (camera, zoom, pan, lasso, box-select) everywhere
+PLOTLY_CONFIG = {
+    "displayModeBar": False,
+    "responsive": True,
+    "scrollZoom": False,
+}
+
+
+def reset_all_filters() -> None:
+    st.session_state["f_period"] = "All 16 Weeks"
+    st.session_state["f_weeks"] = (1, 16)
+    st.session_state["f_cities"] = []
+    st.session_state["f_bands"] = []
+    st.session_state["f_groups"] = []
+    st.session_state["f_fixed"] = True
+
 # ---------------------------------------------------------------------------
 # Lucide SVG Icon Library (consistent stroke=2, crisp vector scaling)
 # ---------------------------------------------------------------------------
@@ -929,13 +945,14 @@ def compute_night_store_cost(
 def style_plotly_light(fig: go.Figure, height: int = 330) -> go.Figure:
     fig.update_layout(
         height=height,
+        dragmode=False,
         paper_bgcolor="rgba(255,255,255,0)",
         plot_bgcolor="rgba(255,255,255,0)",
         margin=dict(l=8, r=14, t=18, b=14),
         font=dict(family="Inter, sans-serif", color="#1e293b", size=12),
     )
-    fig.update_xaxes(showgrid=False, linecolor="#e2e8f0", tickfont=dict(color="#334155"))
-    fig.update_yaxes(gridcolor="#f1f5f9", zerolinecolor="#cbd5e1", tickfont=dict(color="#334155"))
+    fig.update_xaxes(showgrid=False, linecolor="#e2e8f0", tickfont=dict(color="#334155"), fixedrange=True)
+    fig.update_yaxes(gridcolor="#f1f5f9", zerolinecolor="#cbd5e1", tickfont=dict(color="#334155"), fixedrange=True)
     return fig
 
 
@@ -954,14 +971,17 @@ def card_header(icon_name: str, title: str, subtitle: str = "", right_html: str 
     )
 
 
-def render_kpi_cards(items: list[tuple[str, str, str, str, str, str, str]]) -> None:
-    """Each item: (label, value, sub, tone, icon_name, icon_bg, icon_color)."""
+def render_kpi_cards(items: list[tuple]) -> None:
+    """Each item: (label, value, sub, tone, icon_name, icon_bg, icon_color[, tooltip])."""
     parts = []
-    for idx, (label, value, sub, tone, icon_name, icon_bg, icon_color) in enumerate(items):
+    for idx, item in enumerate(items):
+        label, value, sub, tone, icon_name, icon_bg, icon_color = item[:7]
+        tip = item[7] if len(item) > 7 else ""
+        title_attr = f' title="{html.escape(tip)}"' if tip else ""
         val_cls = f"kpi-value {tone}" if tone else "kpi-value"
         wave_col = "#059669" if tone == "pos" else ("#e11d48" if tone == "neg" else icon_color)
         parts.append(
-            f'<div class="kpi-card">'
+            f'<div class="kpi-card"{title_attr}>'
             f'<div class="kpi-top">'
             f'<div class="kpi-icon-box" style="background:{icon_bg};">{lucide_svg(icon_name, icon_color, 14)}</div>'
             f'<div class="kpi-label">{html.escape(label)}</div>'
@@ -1065,45 +1085,108 @@ if "chat_messages" not in st.session_state:
     st.session_state["chat_messages"] = []
 if "ask_ctx" not in st.session_state:
     st.session_state["ask_ctx"] = init_context()
+# Default = NO filters applied (shows complete 16-week dataset!)
+if "f_period" not in st.session_state:
+    st.session_state["f_period"] = "All 16 Weeks"
+if "f_cities" not in st.session_state:
+    st.session_state["f_cities"] = []
+if "f_bands" not in st.session_state:
+    st.session_state["f_bands"] = []
+if "f_groups" not in st.session_state:
+    st.session_state["f_groups"] = []
+if "f_fixed" not in st.session_state:
+    st.session_state["f_fixed"] = True
 
 inject_theme_css(st.session_state["active_page"])
 df, stores, tables = load_data()
 
 # ---------------------------------------------------------------------------
-# Sidebar Filters (preserved exactly)
+# Sidebar Filters (Empty = ALL data, zero forced selections!)
 # ---------------------------------------------------------------------------
 with st.sidebar:
     st.markdown(
         f'<div class="sb-brand">'
         f'<div class="sb-brand-icon">{lucide_svg("moon", "#ffffff", 19)}</div>'
         f'<div><div class="sb-brand-name">Zippto Night Owl</div>'
-        f'<div class="sb-brand-sub">Filter the numbers below</div></div>'
+        f'<div class="sb-brand-sub">Optional filters (empty = all data)</div></div>'
         f'</div>'
         f'<div class="sb-divider"></div>',
         unsafe_allow_html=True,
     )
 
-    period = st.radio("Period", ["After Launch", "All 16 Weeks", "Before Launch"], index=0)
-    w_min, w_max = (9, 16) if period == "After Launch" else (1, 8) if period == "Before Launch" else (1, 16)
-    sel_weeks = st.slider("Weeks", min_value=w_min, max_value=w_max, value=(w_min, w_max))
-
-    sel_cities = st.multiselect("City", CITIES, default=CITIES)
-    sel_bands = st.multiselect("Time of Day", BAND_ORDER, default=BAND_ORDER)
-    sel_group_labels = st.multiselect(
-        "Customer Group", ["Free Delivery", "Paid Fee"], default=["Free Delivery", "Paid Fee"]
+    period = st.radio(
+        "Period",
+        ["All 16 Weeks", "After Launch", "Before Launch"],
+        key="f_period",
+        help="Night delivery (12–4 AM) launched in Week 9 (28 Sep 2026).",
     )
-    sel_groups = [LABEL_TO_GROUP[g] for g in sel_group_labels]
+    w_min, w_max = (9, 16) if period == "After Launch" else (1, 8) if period == "Before Launch" else (1, 16)
+    # Clamp stored week slider safely whenever Period changes
+    if "f_weeks" not in st.session_state or st.session_state["f_weeks"][0] < w_min or st.session_state["f_weeks"][1] > w_max:
+        st.session_state["f_weeks"] = (w_min, w_max)
+    sel_weeks = st.slider("Weeks", min_value=w_min, max_value=w_max, key="f_weeks")
 
-    include_fixed = st.checkbox("Include ₹2,300 night store cost", value=True)
+    raw_cities = st.multiselect(
+        "City",
+        CITIES,
+        key="f_cities",
+        placeholder="All cities (no filter)",
+        help="Leave empty to include all 4 cities.",
+    )
+    raw_bands = st.multiselect(
+        "Time of Day",
+        BAND_ORDER,
+        key="f_bands",
+        placeholder="All time slots (no filter)",
+        help="Leave empty to include all hours.",
+    )
+    raw_group_labels = st.multiselect(
+        "Customer Group",
+        ["Free Delivery", "Paid Fee"],
+        key="f_groups",
+        placeholder="All customer groups",
+        help="Free Delivery = ₹0 night fee test group. Paid Fee = ₹25 normal fee group.",
+    )
+
+    include_fixed = st.checkbox(
+        "Include ₹2,300 night store cost",
+        key="f_fixed",
+        help="Adds the fixed cost to keep each night-enabled store open from 12–4 AM (Weeks 9–16 only).",
+    )
+
+    st.button("Clear all filters", on_click=reset_all_filters, use_container_width=True)
 
     st.markdown(
         f'<div class="sb-watermark">'
         f'{lucide_svg("shopping-cart", "#e11d48", 22, 1.75)}'
         f'<div><div style="font-size:0.76rem;font-weight:700;color:#0f172a;">316,981 Clean Orders</div>'
-        f'<div style="font-size:0.69rem;color:#64748b;">16 weeks · IST · Verified</div></div>'
+        f'<div style="font-size:0.69rem;color:#64748b;">Complete dataset · IST · Verified</div></div>'
         f'</div>',
         unsafe_allow_html=True,
     )
+
+# Resolve empty selections -> COMPLETE dataset (no forced filters!)
+sel_cities = raw_cities if raw_cities else list(CITIES)
+sel_bands = raw_bands if raw_bands else list(BAND_ORDER)
+sel_group_labels = raw_group_labels if raw_group_labels else ["Free Delivery", "Paid Fee"]
+sel_groups = [LABEL_TO_GROUP[g] for g in sel_group_labels]
+
+active_tags = []
+if period != "All 16 Weeks":
+    active_tags.append(period)
+elif sel_weeks != (1, 16):
+    active_tags.append(f"Weeks {sel_weeks[0]}–{sel_weeks[1]}")
+if raw_cities:
+    active_tags.append(", ".join(raw_cities))
+if raw_bands:
+    active_tags.append(", ".join(raw_bands))
+if raw_group_labels:
+    active_tags.append(", ".join(raw_group_labels))
+filter_status_text = (
+    f"Active filters: {' · '.join(active_tags)}"
+    if active_tags
+    else "Showing complete dataset (no filters applied)"
+)
 
 # Apply filters
 mask = (
@@ -1130,9 +1213,8 @@ st.markdown(
     f'<div class="hero-row">'
     f'<div class="hero-left">'
     f'<div class="hero-title">Zippto Night Owl</div>'
-    f'<div class="hero-sub">Late-night grocery performance &nbsp;·&nbsp; '
-    f'<b>{len(fdf):,}</b> orders &nbsp;·&nbsp; Weeks {sel_weeks[0]}–{sel_weeks[1]} &nbsp;·&nbsp; '
-    f'{len(sel_cities)} cities</div>'
+    f'<div class="hero-sub">Do late-night (12–4 AM) grocery orders make or lose money? &nbsp;·&nbsp; '
+    f'<b>{len(fdf):,}</b> orders &nbsp;·&nbsp; {html.escape(filter_status_text)}</div>'
     f'</div>'
     f'<div class="hero-badge">'
     f'<span class="hero-badge-icon">{lucide_svg("moon", "#d97706", 13)}</span>'
@@ -1155,8 +1237,15 @@ for i, (col, page_name) in enumerate(zip(nav_cols, NAV_PAGES)):
 
 active_page = st.session_state["active_page"]
 
-if len(fdf) == 0:
-    st.warning("Please pick at least one option in each sidebar filter.")
+if len(fdf) == 0 and active_page != "Ask Data":
+    if period == "Before Launch" and any(b in NIGHT_BANDS for b in raw_bands):
+        st.info(
+            "Night delivery (12–4 AM) did not exist before Week 9 (28 Sep 2026). "
+            "Switch **Period** to **After Launch** or **All 16 Weeks**, or click **Clear all filters** to view all orders."
+        )
+    else:
+        st.info("No orders match this filter combination. Click **Clear all filters** in the sidebar to view the complete dataset.")
+    st.button("Reset to complete dataset", on_click=reset_all_filters, key="empty_reset_btn")
     st.stop()
 
 # Shared KPI computation (preserved identically)
@@ -1176,28 +1265,37 @@ else:
     fixed_cost_total = 0.0
 
 total_orders = len(fdf)
-gross_gmv = float(fdf["gmv"].sum())
-total_refunds = float(fdf["refund_amount"].sum())
-net_gmv = gross_gmv - total_refunds
-refund_rate = 100.0 * total_refunds / gross_gmv if gross_gmv > 0 else 0.0
-aov = float(fdf["gmv"].mean())
-var_cm_total = float(fdf["var_cm"].sum())
-cm_total = var_cm_total - fixed_cost_total
-cm_per_order = cm_total / total_orders
-var_cm_per_order = var_cm_total / total_orders
-on_time_pct = 100.0 * float(fdf["is_on_time"].mean())
-cust_counts = fdf.groupby("customer_id").size()
-repeat_rate = 100.0 * float((cust_counts >= 2).mean())
-night_share = 100.0 * float(fdf["is_night"].mean())
+if total_orders > 0:
+    gross_gmv = float(fdf["gmv"].sum())
+    total_refunds = float(fdf["refund_amount"].sum())
+    net_gmv = gross_gmv - total_refunds
+    refund_rate = 100.0 * total_refunds / gross_gmv if gross_gmv > 0 else 0.0
+    aov = float(fdf["gmv"].mean())
+    var_cm_total = float(fdf["var_cm"].sum())
+    cm_total = var_cm_total - fixed_cost_total
+    cm_per_order = cm_total / total_orders
+    var_cm_per_order = var_cm_total / total_orders
+    on_time_pct = 100.0 * float(fdf["is_on_time"].mean())
+    cust_counts = fdf.groupby("customer_id").size()
+    repeat_rate = 100.0 * float((cust_counts >= 2).mean())
+    night_share = 100.0 * float(fdf["is_night"].mean())
+else:
+    gross_gmv = total_refunds = net_gmv = refund_rate = aov = 0.0
+    var_cm_total = cm_total = cm_per_order = var_cm_per_order = 0.0
+    on_time_pct = repeat_rate = night_share = 0.0
+    cust_counts = pd.Series(dtype=int)
 
 # ===========================================================================
 # PAGE 1: OVERVIEW (Default)
 # ===========================================================================
 if active_page == "Overview":
     render_kpi_cards([
-        ("Orders", f"{total_orders:,}", f"{night_share:.1f}% at night", "", "shopping-bag", "#fff1f2", "#e11d48"),
-        ("Net Sales", fmt_inr(net_gmv), f"{refund_rate:.2f}% refunded", "", "indian-rupee", "#eff6ff", "#2563eb"),
-        ("Average Order", f"₹{aov:,.0f}", f"₹{fdf['discount'].mean():.0f} avg discount", "", "receipt", "#f5f3ff", "#7c3aed"),
+        ("Orders", f"{total_orders:,}", f"{night_share:.1f}% at night", "", "shopping-bag", "#fff1f2", "#e11d48",
+         "Total delivered orders after removing duplicates, test orders, refunds, and cancellations."),
+        ("Net Sales", fmt_inr(net_gmv), f"{refund_rate:.2f}% refunded", "", "indian-rupee", "#eff6ff", "#2563eb",
+         "Total order value minus refunded money."),
+        ("Average Order", f"₹{aov:,.0f}", f"₹{fdf['discount'].mean():.0f} avg discount", "", "receipt", "#f5f3ff", "#7c3aed",
+         "Average grocery basket value (GMV) per order."),
         (
             "Profit / Order",
             f"₹{cm_per_order:+,.2f}",
@@ -1206,10 +1304,21 @@ if active_page == "Overview":
             "trending-up",
             "#ecfdf5" if cm_per_order >= 0 else "#fff1f2",
             "#059669" if cm_per_order >= 0 else "#e11d48",
+            "Final profit left per order after paying product cost, rider, packaging, and night store cost.",
         ),
-        ("Repeat Buyers", f"{repeat_rate:.1f}%", f"{len(cust_counts):,} customers", "", "users", "#fef2f2", "#e11d48"),
-        ("On-Time %", f"{on_time_pct:.1f}%", f"{fdf['delivered_minutes'].mean():.1f} min avg", "", "clock", "#fff7ed", "#ea580c"),
+        ("Repeat Buyers", f"{repeat_rate:.1f}%", f"{len(cust_counts):,} customers", "", "users", "#fef2f2", "#e11d48",
+         "Percentage of customers who placed 2 or more orders in this view."),
+        ("On-Time %", f"{on_time_pct:.1f}%", f"{fdf['delivered_minutes'].mean():.1f} min avg", "", "clock", "#fff7ed", "#ea580c",
+         "Percentage of orders delivered within the promised time (10 min day, 15 min night)."),
     ])
+
+    with st.expander("New here? How to read this dashboard (30-second guide)", expanded=False):
+        st.markdown(
+            "- **No filters needed:** By default, you are viewing the **complete dataset (316,981 delivered orders across all 16 weeks)**.\n"
+            "- **Compare night vs day:** Open the left sidebar and pick **Time of Day** → `12–2 AM` / `2–4 AM` (night) or `6–11 AM` / `5–9 PM` (day).\n"
+            "- **Hover over any KPI card or chart** to see simple explanations and exact numbers — click **Clear all filters** anytime to reset.\n"
+            "- **Have a question?** Open the **Ask Data** tab and ask anything in plain English!"
+        )
 
     # Quick Takeaway Banner
     if cm_per_order < 0:
@@ -1273,7 +1382,7 @@ if active_page == "Overview":
             card_header(
                 "grid-3x3",
                 "Profit per Order by City & Time",
-                "Heatmap view of contribution margin (₹/order)",
+                "Shows profit per order across each city and time slot (Green = profit, Orange/Red = loss).",
                 right_html=(
                     '<span class="legend-pills">'
                     '<span><span class="dot" style="background:#fdba74;"></span>Low</span>'
@@ -1318,14 +1427,14 @@ if active_page == "Overview":
                 fig_hm.update_layout(coloraxis_showscale=False, xaxis_title="", yaxis_title="", xaxis_side="top")
                 style_plotly_light(fig_hm, 305)
                 fig_hm.update_yaxes(showgrid=False)
-                st.plotly_chart(fig_hm, use_container_width=True)
+                st.plotly_chart(fig_hm, use_container_width=True, config=PLOTLY_CONFIG)
 
     with c_right:
         with st.container(border=True):
             card_header(
                 "bar-chart-3",
                 "Profit per Order by City",
-                "Ranked city performance in current filter",
+                "Compares average profit left on each order in every city — longest green bar performs best.",
                 right_html=(
                     f'<span class="top-pill">{lucide_svg("award", "#059669", 13)}'
                     f'{html.escape(str(top_city_row["City"]))} · Top Performer</span>'
@@ -1359,7 +1468,7 @@ if active_page == "Overview":
             )
             fig_city.update_yaxes(showgrid=False)
             fig_city.update_xaxes(showgrid=True, gridcolor="#f1f5f9")
-            st.plotly_chart(fig_city, use_container_width=True)
+            st.plotly_chart(fig_city, use_container_width=True, config=PLOTLY_CONFIG)
 
     st.markdown("<div style='height:0.55rem'></div>", unsafe_allow_html=True)
 
@@ -1368,7 +1477,7 @@ if active_page == "Overview":
         card_header(
             "building-2",
             "City Comparison",
-            "Financial & operational metrics across selected cities",
+            "Compares total orders, sales, basket size, costs, profit per order, and on-time delivery side by side for every city.",
             icon_bg="#eff6ff",
             icon_color="#2563eb",
         )
@@ -1383,7 +1492,7 @@ if active_page == "Overview":
             card_header(
                 "store",
                 "Store Drill-Down",
-                "Performance across stores — filter by city or search ID",
+                "See every individual store — search by store ID, filter by city, or export this table as CSV.",
             )
 
         # Build store table across ALL selected cities so search works effortlessly
@@ -1452,6 +1561,7 @@ if active_page == "Overview":
             )
 
         render_store_table(view_store_tbl)
+        st.caption("Tip: Leave sidebar filters empty anytime to see all stores across the complete dataset.")
 
 # ===========================================================================
 # PAGE 2: TRENDS
@@ -1460,7 +1570,7 @@ elif active_page == "Trends":
     col1, col2 = st.columns(2, gap="medium")
     with col1:
         with st.container(border=True):
-            card_header("chart-no-axes-combined", "Weekly Orders", "Day vs night order volume by week")
+            card_header("chart-no-axes-combined", "Weekly Orders", "Shows how many orders were placed each week, split into Day (green) and Night (red).")
             wk = fdf.groupby(["week_num", "window"], as_index=False).agg(orders=("order_id", "count"))
             wk["Week"] = "W" + wk["week_num"].astype(str)
             fig_wk = px.bar(
@@ -1470,11 +1580,11 @@ elif active_page == "Trends":
             )
             style_plotly_light(fig_wk, 340)
             fig_wk.update_layout(legend=dict(orientation="h", y=1.10))
-            st.plotly_chart(fig_wk, use_container_width=True)
+            st.plotly_chart(fig_wk, use_container_width=True, config=PLOTLY_CONFIG)
 
     with col2:
         with st.container(border=True):
-            card_header("clock", "Orders & Pre-Rent Profit by Hour", "Hourly demand curve vs margin", icon_bg="#eff6ff", icon_color="#2563eb")
+            card_header("clock", "Orders & Pre-Rent Profit by Hour", "Bars show order volume each hour; the green line shows profit per order before fixed night store cost.", icon_bg="#eff6ff", icon_color="#2563eb")
             hr = fdf.groupby("hour_ist", as_index=False).agg(orders=("order_id", "count"), profit=("var_cm", "mean"))
             fig_hr = go.Figure()
             fig_hr.add_bar(x=hr["hour_ist"], y=hr["orders"], name="Orders", marker_color="#fda4af", yaxis="y1")
@@ -1486,7 +1596,7 @@ elif active_page == "Trends":
                 yaxis2=dict(title="₹ per order", overlaying="y", side="right", showgrid=False),
                 legend=dict(orientation="h", y=1.10),
             )
-            st.plotly_chart(fig_hr, use_container_width=True)
+            st.plotly_chart(fig_hr, use_container_width=True, config=PLOTLY_CONFIG)
 
     fn_only = fdf[(fdf["since_launch"] == True) & (fdf["is_night"] == True)]
     if len(fn_only) > 0:
@@ -1514,7 +1624,7 @@ elif active_page == "Trends":
             fig_nh.update_traces(textposition="outside", width=0.50)
             style_plotly_light(fig_nh, 320)
             fig_nh.update_layout(coloraxis_showscale=False, xaxis_title="", yaxis_title="₹ per order")
-            st.plotly_chart(fig_nh, use_container_width=True)
+            st.plotly_chart(fig_nh, use_container_width=True, config=PLOTLY_CONFIG)
 
 # ===========================================================================
 # PAGE 3: FREE DELIVERY TEST
@@ -1544,17 +1654,17 @@ elif active_page == "Free Delivery Test":
         c1, c2 = st.columns(2, gap="medium")
         with c1:
             with st.container(border=True):
-                card_header("chart-line", "Orders per User by Week", "Free Delivery vs Paid Fee ₹25")
+                card_header("chart-line", "Orders per User by Week", "Compares average night orders per customer: Free Delivery (red) vs Paid ₹25 Fee (dashed grey).")
                 fig_n1 = go.Figure()
                 fig_n1.add_scatter(x=wn["Week"], y=wn["free_orders_per_user"], mode="lines+markers", name="Free Delivery", line=dict(color="#e11d48", width=2.6))
                 fig_n1.add_scatter(x=wn["Week"], y=wn["ctrl_orders_per_user"], mode="lines+markers", name="Paid Fee ₹25", line=dict(color="#64748b", width=2.2, dash="dash"))
                 style_plotly_light(fig_n1, 325)
                 fig_n1.update_layout(legend=dict(orientation="h", y=1.10))
-                st.plotly_chart(fig_n1, use_container_width=True)
+                st.plotly_chart(fig_n1, use_container_width=True, config=PLOTLY_CONFIG)
 
         with c2:
             with st.container(border=True):
-                card_header("trending-up", "Weekly Order Lift %", "Novelty decay with 95% confidence band", icon_bg="#eff6ff", icon_color="#2563eb")
+                card_header("trending-up", "Weekly Order Lift %", "Shows extra % orders gained from free delivery each week — notice it drops from +37% down to 0% by Week 16.", icon_bg="#eff6ff", icon_color="#2563eb")
                 fig_n2 = go.Figure()
                 fig_n2.add_scatter(x=wn["Week"], y=wn["rel_ci95_high"], mode="lines", line=dict(width=0), showlegend=False)
                 fig_n2.add_scatter(
@@ -1569,7 +1679,7 @@ elif active_page == "Free Delivery Test":
                 fig_n2.add_hline(y=0, line_dash="dash", line_color="#94a3b8")
                 style_plotly_light(fig_n2, 325)
                 fig_n2.update_layout(legend=dict(orientation="h", y=1.10), yaxis_title="% vs Paid Fee")
-                st.plotly_chart(fig_n2, use_container_width=True)
+                st.plotly_chart(fig_n2, use_container_width=True, config=PLOTLY_CONFIG)
 
     st.markdown("<div style='height:0.55rem'></div>", unsafe_allow_html=True)
     with st.container(border=True):
@@ -1600,7 +1710,7 @@ elif active_page == "Free Delivery Test":
 # ===========================================================================
 elif active_page == "Forecast & Insights":
     with st.container(border=True):
-        card_header("chart-line", "Next 4 Weeks Night Demand Forecast", "Expected volume holds steady around 3,605 orders/week · 3.7% backtest error")
+        card_header("chart-line", "Next 4 Weeks Night Demand Forecast", "Green shows past daily night orders; red shows predicted orders for Weeks 17–20 (~3,605/week, 3.7% error).")
         if "bonus_4wk_daily_forecast" in tables:
             fc = tables["bonus_4wk_daily_forecast"].copy()
             fc["date"] = pd.to_datetime(fc["order_date_ist"])
@@ -1618,7 +1728,7 @@ elif active_page == "Forecast & Insights":
             fig_fc.add_scatter(x=fc["date"], y=fc["forecast_orders"], mode="lines+markers", name="Forecast", line=dict(color="#e11d48", width=2.4), marker=dict(size=4))
             style_plotly_light(fig_fc, 340)
             fig_fc.update_layout(yaxis_title="Orders per day", legend=dict(orientation="h", y=1.10))
-            st.plotly_chart(fig_fc, use_container_width=True)
+            st.plotly_chart(fig_fc, use_container_width=True, config=PLOTLY_CONFIG)
 
         if "bonus_4wk_weekly_forecast" in tables:
             wf = tables["bonus_4wk_weekly_forecast"].copy()
@@ -1729,7 +1839,7 @@ elif active_page == "Ask Data":
                 if msg.get("table") is not None and len(msg["table"]) > 0:
                     st.dataframe(msg["table"], use_container_width=True, hide_index=True)
                 if msg.get("chart") is not None:
-                    st.plotly_chart(msg["chart"], use_container_width=True)
+                    st.plotly_chart(msg["chart"], use_container_width=True, config=PLOTLY_CONFIG)
 
     # Large free-text input bar + Send button with Lucide send icon
     st.markdown("<div style='height:0.35rem'></div>", unsafe_allow_html=True)
